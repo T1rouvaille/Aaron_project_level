@@ -111,7 +111,4 @@ void ui_state_t7_off(ui_state_t *s);
 /* 按当前状态刷新整屏 (渲染) */
 void display_refresh(const ui_state_t *s);
 
-/* 基准点闪烁节拍: 由 100ms 任务周期调用, LDM 开启时翻转相位并重绘 */
-void ui_state_blink_tick(ui_state_t *s);
-
 #endif /* DISPLAY_DISPLAY_H_ */

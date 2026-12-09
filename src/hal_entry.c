@@ -362,11 +362,10 @@ static void app_run(ui_state_t *ui)
             /* TODO: 添加 20ms 任务 */
         }
 
-        /* 50ms 任务: 基准点闪烁节拍 */
+        /* 50ms 任务 */
         if (g_task_flags & TASK_FLAG_50MS)
         {
             gpt_flag_clear(TASK_FLAG_50MS);
-            ui_state_blink_tick(ui);
         }
 
         /* 100ms 任务: IMU + ADC */

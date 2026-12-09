@@ -13,11 +13,6 @@
 #include <stdio.h>
 #include <string.h>
 
-/* 基准点闪烁状态: 灭相标志 (true=灭) 与 50ms 节拍计数。
- * 收到距离数据触发一次闪烁 (灭 250ms), tick 到点后恢复常亮。 */
-static bool    s_blink_phase = false;
-static uint8_t s_blink_cnt   = 0U;
-
 /* ======================================================================
  *  单位图标索引 (lcd_show_icon 0-based, 新面板 T1~T41 语义)
  * ====================================================================== */
@@ -620,11 +615,10 @@ void ui_state_dispatch(ui_state_t *s, ui_event_t ev)
             break;
 
         case UI_EVT_SW3_SHORT:
-            /* LDM 测量开/关往复: 开启瞬间基准点亮 */
+            /* LDM 测量开/关往复 */
             s->ldm_on = !s->ldm_on;
             if (s->ldm_on)
             {
-                s_blink_phase  = false;   /* 开 LDM 不闪, 基准点常亮, 收到数据才闪 */
                 s->ldm_ever_on = true;    /* 记录: LDM 曾开启过 */
             }
             break;
@@ -720,10 +714,6 @@ void ui_state_set_value(ui_state_t *s, uint32_t value_mm)
 
     s->value_ft = mm_to_ft_milli(value_mm);
 
-    /* 收到数据闪一次: 置灭相并清零计数, 由 blink_tick 在 250ms 后恢复 */
-    s_blink_phase = true;
-    s_blink_cnt   = 0U;
-
     if (FORM_IDLE == s->form)
     {
         s->form = FORM_A;
@@ -762,8 +752,7 @@ void display_refresh(const ui_state_t *s)
     }
 
     /* 按形式的图标组合
-     *   箭头始终显示;
-     *   基准点默认常亮, 收到数据时闪一次 (灭相短暂熄灭)。 */
+     *   箭头始终显示; 基准点常亮。 */
     switch (s->form)
     {
         case FORM_IDLE:
@@ -772,32 +761,23 @@ void display_refresh(const ui_state_t *s)
 
         case FORM_A:
             lcd_show_icon(0U, frame);    /* T1 水平向下的箭头 */
-            if (!s_blink_phase)
-            {
-                lcd_show_icon(3U,  frame);   /* T4  一档基准 */
-                lcd_show_icon(4U,  frame);   /* T5  二档基准 */
-                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-                lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            }
+            lcd_show_icon(3U,  frame);   /* T4  一档基准 */
+            lcd_show_icon(4U,  frame);   /* T5  二档基准 */
+            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+            lcd_show_icon(12U, frame);   /* T13 校准开关 */
             break;
 
         case FORM_B:
             lcd_show_icon(2U, frame);    /* T3 更向下的箭头 */
-            if (!s_blink_phase)
-            {
-                lcd_show_icon(4U,  frame);   /* T5  二档基准 */
-                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-                lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            }
+            lcd_show_icon(4U,  frame);   /* T5  二档基准 */
+            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+            lcd_show_icon(12U, frame);   /* T13 校准开关 */
             break;
 
         case FORM_C:
             lcd_show_icon(5U, frame);    /* T6 最向下的箭头 */
-            if (!s_blink_phase)
-            {
-                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-                lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            }
+            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+            lcd_show_icon(12U, frame);   /* T13 校准开关 */
             break;
 
         default:
@@ -834,23 +814,3 @@ void display_refresh(const ui_state_t *s)
     lcd_write_pattern(frame, LCD_SEG_NUM);
 }
 
-/* ----------------------------------------------------------------------
- *  基准点闪烁节拍: 由 50ms 任务周期调用。
- *  收到数据置灭相后, 每 LCD_BLINK_TICK_CNT 次 (250ms) 恢复常亮并重绘。
- * ---------------------------------------------------------------------- */
-void ui_state_blink_tick(ui_state_t *s)
-{
-    /* 仅闪烁灭相时倒计时, 到点恢复常亮 */
-    if (!s_blink_phase)
-    {
-        return;
-    }
-
-    s_blink_cnt++;
-    if (s_blink_cnt >= LCD_BLINK_TICK_CNT)
-    {
-        s_blink_cnt   = 0U;
-        s_blink_phase = false;
-        display_refresh(s);
-    }
-}
