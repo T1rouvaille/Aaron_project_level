@@ -564,6 +564,29 @@ static void lcd_convert_show(uint8_t *frame, digital_t state,
 }
 
 /* ----------------------------------------------------------------------
+ *  编辑态 (SW1 长按改单位 / SW2 长按改档位): 闪烁 + 3s 无操作自动确认。
+ *  这些为显示层私有状态, 仅通过 ui_state_edit_tick / dispatch 访问。
+ * ---------------------------------------------------------------------- */
+static bool     s_blink_phase = false;   /* 闪烁相位: true=亮(显示), false=灭(隐藏) */
+static uint32_t s_blink_cnt   = 0U;      /* 闪烁相位累计 (ms) */
+static uint32_t s_edit_ms     = 0U;      /* 编辑态累计时间 (ms), 用于 3s 自动确认 */
+
+/* 复位编辑态计时/相位 (退出编辑态时调用) */
+static void ui_edit_reset_blink(void)
+{
+    s_edit_ms     = 0U;
+    s_blink_cnt   = 0U;
+    s_blink_phase = false;
+}
+
+/* 退出编辑态 (清类型 + 复位闪烁) */
+static void ui_edit_exit(ui_state_t *s)
+{
+    s->edit_mode = EDIT_NONE;
+    ui_edit_reset_blink();
+}
+
+/* ----------------------------------------------------------------------
  *  状态机: 初始化到开机初始态并刷屏。
  * ---------------------------------------------------------------------- */
 void ui_state_init(ui_state_t *s)
@@ -577,6 +600,9 @@ void ui_state_init(ui_state_t *s)
     s->sw4_first     = true;
     s->ldm_on        = false;
     s->ldm_ever_on   = false;
+    s->edit_mode     = EDIT_NONE;
+
+    ui_edit_reset_blink();
 
     display_refresh(s);
 }
@@ -589,32 +615,74 @@ void ui_state_dispatch(ui_state_t *s, ui_event_t ev)
     switch (ev)
     {
         case UI_EVT_SW1_SHORT:
-            /* 数字态循环: 0 -> 1 -> ... -> 6 -> 0 */
-            s->digital = (digital_t)(((uint8_t)s->digital + 1U) % (uint8_t)DIGIT_NUM);
-            param_set_digital((uint8_t)s->digital);   /* 记忆切换后的单位 */
+            /* SW1 短按无效: 不做任何处理 (单位切换改为 SW1 长按) */
             break;
 
-        case UI_EVT_SW2_SHORT:
-            /* LDM 从未开启过时 SW2 无效, 不切换形态 */
-            if (!s->ldm_ever_on)
+        case UI_EVT_SW1_LONG:
+            /* 修改单位界面: 长按切换到下一个单位并闪烁, 编辑态长按确认退出 */
+            if (EDIT_UNIT == s->edit_mode)
             {
-                break;
-            }
-
-            /* 图标形式循环: IDLE -> A -> B -> C -> A */
-            if (FORM_IDLE == s->form)
-            {
-                s->form = FORM_A;
+                /* 确认: 退出编辑态, 停止闪烁 (单位已在上次进入时切换并记忆) */
+                ui_edit_exit(s);
             }
             else
             {
-                s->form = (form_t)((uint8_t)FORM_A +
-                          (((uint8_t)s->form - (uint8_t)FORM_A + 1U) %
-                           ((uint8_t)FORM_NUM - 1U)));
+                /* 进入单位编辑态: 切换到下一个单位并立即记忆, 闪烁显示新单位 */
+                s->digital = (digital_t)(((uint8_t)s->digital + 1U) % (uint8_t)DIGIT_NUM);
+                param_set_digital((uint8_t)s->digital);
+                s->edit_mode  = EDIT_UNIT;
+                s_edit_ms     = 0U;
+                s_blink_cnt   = 0U;
+                s_blink_phase = true;
+            }
+            break;
+
+        case UI_EVT_SW2_SHORT:
+            /* SW2 短按无效: 不做任何处理 (档位切换改为 SW2 长按) */
+            break;
+
+        case UI_EVT_SW2_LONG:
+            /* 修改档位界面: 长按切换到下一档位并闪烁, 编辑态长按确认退出 */
+            if (EDIT_FORM == s->edit_mode)
+            {
+                /* 确认: 退出编辑态, 停止闪烁 */
+                ui_edit_exit(s);
+            }
+            else
+            {
+                /* LDM 从未开启过时 SW2 无效, 不切换档位 */
+                if (!s->ldm_ever_on)
+                {
+                    break;
+                }
+
+                /* 切换到下一档位 (IDLE -> A -> B -> C -> A) */
+                if (FORM_IDLE == s->form)
+                {
+                    s->form = FORM_A;
+                }
+                else
+                {
+                    s->form = (form_t)((uint8_t)FORM_A +
+                              (((uint8_t)s->form - (uint8_t)FORM_A + 1U) %
+                               ((uint8_t)FORM_NUM - 1U)));
+                }
+
+                /* 进入档位编辑态: 闪烁档位图标 */
+                s->edit_mode  = EDIT_FORM;
+                s_edit_ms     = 0U;
+                s_blink_cnt   = 0U;
+                s_blink_phase = true;
             }
             break;
 
         case UI_EVT_SW3_SHORT:
+            /* 开/关 LDM 前先退出编辑态, 恢复正常显示 (避免测距值闪烁) */
+            if (EDIT_NONE != s->edit_mode)
+            {
+                ui_edit_exit(s);
+            }
+
             /* LDM 测量开/关往复 */
             s->ldm_on = !s->ldm_on;
             if (s->ldm_on)
@@ -624,6 +692,12 @@ void ui_state_dispatch(ui_state_t *s, ui_event_t ev)
             break;
 
         case UI_EVT_SW4_SHORT:
+            /* 切 T7 前先退出编辑态 */
+            if (EDIT_NONE != s->edit_mode)
+            {
+                ui_edit_exit(s);
+            }
+
             /* 首次按下忽略, 之后 T7 十字加号往复切换 */
             if (s->sw4_first)
             {
@@ -732,8 +806,12 @@ void display_refresh(const ui_state_t *s)
 
     memset(frame, LCD_SEG_OFF, sizeof(frame));
 
-    /* 常亮固定图标: T2 (水平仪) + T9 (电量显示框) */
-    lcd_show_icon(1U,  frame);  /* T2  水平仪 */
+    /* 常亮固定图标: T2 (水平仪) + T9 (电量显示框)。
+     * T2 在 EDIT_FORM 编辑态下跟随档位图标闪烁 (灭相隐藏)。 */
+    if (!((EDIT_FORM == s->edit_mode) && !s_blink_phase))
+    {
+        lcd_show_icon(1U,  frame);  /* T2  水平仪 */
+    }
     lcd_show_icon(8U,  frame);  /* T9  电量显示框 */
 
     /* 电量格: 满 3 格 (T10+T11+T12), 2 格 (T10+T11), 1 格 (T10), 0 格全灭。
@@ -751,53 +829,62 @@ void display_refresh(const ui_state_t *s)
         lcd_show_icon(11U, frame);  /* T12 第三格 (最高) */
     }
 
-    /* 按形式的图标组合
-     *   箭头始终显示; 基准点常亮。 */
-    switch (s->form)
+    /* 按形式的图标组合 (箭头 + 档位基准图标);
+     * EDIT_FORM 编辑态下这些档位图标闪烁 (灭相隐藏)。 */
+    if (!((EDIT_FORM == s->edit_mode) && !s_blink_phase))
     {
-        case FORM_IDLE:
-            lcd_show_icon(0U, frame);    /* T1 水平向下的箭头 */
-            break;
+        switch (s->form)
+        {
+            case FORM_IDLE:
+                lcd_show_icon(0U, frame);    /* T1 水平向下的箭头 */
+                break;
 
-        case FORM_A:
-            lcd_show_icon(0U, frame);    /* T1 水平向下的箭头 */
-            lcd_show_icon(3U,  frame);   /* T4  一档基准 */
-            lcd_show_icon(4U,  frame);   /* T5  二档基准 */
-            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-            lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            break;
+            case FORM_A:
+                lcd_show_icon(0U, frame);    /* T1 水平向下的箭头 */
+                lcd_show_icon(3U,  frame);   /* T4  一档基准 */
+                lcd_show_icon(4U,  frame);   /* T5  二档基准 */
+                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+                lcd_show_icon(12U, frame);   /* T13 校准开关 */
+                break;
 
-        case FORM_B:
-            lcd_show_icon(2U, frame);    /* T3 更向下的箭头 */
-            lcd_show_icon(4U,  frame);   /* T5  二档基准 */
-            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-            lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            break;
+            case FORM_B:
+                lcd_show_icon(2U, frame);    /* T3 更向下的箭头 */
+                lcd_show_icon(4U,  frame);   /* T5  二档基准 */
+                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+                lcd_show_icon(12U, frame);   /* T13 校准开关 */
+                break;
 
-        case FORM_C:
-            lcd_show_icon(5U, frame);    /* T6 最向下的箭头 */
-            lcd_show_icon(6U,  frame);   /* T7  三档基准 */
-            lcd_show_icon(12U, frame);   /* T13 校准开关 */
-            break;
+            case FORM_C:
+                lcd_show_icon(5U, frame);    /* T6 最向下的箭头 */
+                lcd_show_icon(6U,  frame);   /* T7  三档基准 */
+                lcd_show_icon(12U, frame);   /* T13 校准开关 */
+                break;
 
-        default:
-            break;
+            default:
+                break;
+        }
     }
 
-    /* 数字 7 态换算显示: 仅非 IDLE 形态显示 */
+    /* 数字 7 态换算显示: 仅非 IDLE 形态显示;
+     * EDIT_UNIT 编辑态下数字+单位闪烁 (灭相隐藏数字与单位图标)。 */
     if (FORM_IDLE != s->form)
     {
-        /* 按形态计算档位长度: B = A - 0.125ft, C = A - 0.375ft */
-        uint32_t base_ft = s->value_ft;
-        if (FORM_B == s->form)
+        bool show_digits = !((EDIT_UNIT == s->edit_mode) && !s_blink_phase);
+
+        if (show_digits)
         {
-            base_ft -= FORM_OFFSET_B;
+            /* 按形态计算档位长度: B = A - 0.125ft, C = A - 0.375ft */
+            uint32_t base_ft = s->value_ft;
+            if (FORM_B == s->form)
+            {
+                base_ft -= FORM_OFFSET_B;
+            }
+            else if (FORM_C == s->form)
+            {
+                base_ft -= FORM_OFFSET_C;
+            }
+            lcd_convert_show(frame, s->digital, base_ft, forward);
         }
-        else if (FORM_C == s->form)
-        {
-            base_ft -= FORM_OFFSET_C;
-        }
-        lcd_convert_show(frame, s->digital, base_ft, forward);
     }
 
     /* T7 十字加号: 独立于形态/数字, 同步驱动 P000 指示输出 */
@@ -812,5 +899,48 @@ void display_refresh(const ui_state_t *s)
     }
 
     lcd_write_pattern(frame, LCD_SEG_NUM);
+}
+
+/* ----------------------------------------------------------------------
+ *  编辑态周期节拍 (50ms 任务调用):
+ *    - 闪烁: 每 UNIT_EDIT_BLINK_MS 翻转一次亮/灭相位, 并刷屏切换数字+单位显隐;
+ *    - 超时: 累计 UNIT_EDIT_TIMEOUT_MS (3s) 无确认, 自动确认退出编辑态。
+ * ---------------------------------------------------------------------- */
+void ui_state_edit_tick(ui_state_t *s)
+{
+    if (EDIT_NONE == s->edit_mode)
+    {
+        return;
+    }
+
+    s_edit_ms   += UNIT_EDIT_TICK_MS;
+    s_blink_cnt += UNIT_EDIT_TICK_MS;
+
+    /* 闪烁相位切换 */
+    if (s_blink_cnt >= UNIT_EDIT_BLINK_MS)
+    {
+        s_blink_cnt   = 0U;
+        s_blink_phase = !s_blink_phase;
+        display_refresh(s);
+    }
+
+    /* 3s 无操作自动确认 (单位/档位已在进入编辑态时切换并记忆) */
+    if (s_edit_ms >= UNIT_EDIT_TIMEOUT_MS)
+    {
+        ui_edit_exit(s);
+        display_refresh(s);
+    }
+}
+
+/* ----------------------------------------------------------------------
+ *  编辑态「有操作」通知: 复位 3s 无操作自动确认计时。
+ *  由按键按下时调用, 保证「长按 SW1 确认」期间不会被 3s 超时抢先确认。
+ * ---------------------------------------------------------------------- */
+void ui_state_edit_activity(ui_state_t *s)
+{
+    if (EDIT_NONE != s->edit_mode)
+    {
+        s_edit_ms = 0U;
+    }
 }
 

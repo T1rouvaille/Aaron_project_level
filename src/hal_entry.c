@@ -188,6 +188,18 @@ static void app_process_keys(ui_state_t *ui)
             /* 记录长按次数 */
             param_key_event(i, true);
 
+            /* SW1 长按: 进入/确认 修改单位界面 */
+            if (KEY_ID_SW1 == i)
+            {
+                ui_state_dispatch(ui, UI_EVT_SW1_LONG);
+            }
+
+            /* SW2 长按: 进入/确认 修改档位界面 */
+            if (KEY_ID_SW2 == i)
+            {
+                ui_state_dispatch(ui, UI_EVT_SW2_LONG);
+            }
+
             /* SW3/SW4 长按关机 */
             if ((KEY_ID_SW3 == i) || (KEY_ID_SW4 == i))
             {
@@ -362,10 +374,20 @@ static void app_run(ui_state_t *ui)
             /* TODO: 添加 20ms 任务 */
         }
 
-        /* 50ms 任务 */
+        /* 50ms 任务: 修改单位编辑态闪烁 + 3s 无操作自动确认 */
         if (g_task_flags & TASK_FLAG_50MS)
         {
             gpt_flag_clear(TASK_FLAG_50MS);
+
+            /* 任意键按下即为「有操作」: 复位 3s 无操作自动确认计时,
+             * 避免长按 SW1 确认期间被 3s 超时抢先确认。 */
+            if (key_is_pressed(KEY_ID_SW1) || key_is_pressed(KEY_ID_SW2) ||
+                key_is_pressed(KEY_ID_SW3) || key_is_pressed(KEY_ID_SW4))
+            {
+                ui_state_edit_activity(ui);
+            }
+
+            ui_state_edit_tick(ui);
         }
 
         /* 100ms 任务: IMU + ADC */

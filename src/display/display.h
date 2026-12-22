@@ -55,6 +55,14 @@ typedef enum
     DIR_REVERSE,       /* 反向 (180° 倒置) */
 } direction_t;
 
+/* 编辑态类型: SW1 长按改单位 / SW2 长按改档位, 二者互斥 (模态) */
+typedef enum
+{
+    EDIT_NONE = 0,   /* 非编辑态 */
+    EDIT_UNIT,       /* 单位编辑态 (SW1): 数字+单位闪烁 */
+    EDIT_FORM,       /* 档位编辑态 (SW2): 档位图标闪烁 */
+} edit_mode_t;
+
 /* ======================================================================
  *  UI 状态机上下文 (集中管理所有显示状态)
  * ====================================================================== */
@@ -69,6 +77,7 @@ typedef struct
     bool        sw4_first;   /* SW4 首次按下忽略标志 */
     bool        ldm_on;      /* LDM 测量开关 (SW3 短按往复) */
     bool        ldm_ever_on; /* LDM 是否曾经开启过 (控制 SW2 有效性) */
+    edit_mode_t edit_mode;   /* 编辑态类型 (EDIT_NONE/UNIT/FORM) */
 } ui_state_t;
 
 /* ======================================================================
@@ -76,10 +85,12 @@ typedef struct
  * ====================================================================== */
 typedef enum
 {
-    UI_EVT_SW1_SHORT = 0,   /* SW1 短按: 数字态循环 */
-    UI_EVT_SW2_SHORT,       /* SW2 短按: 图标形式循环 */
+    UI_EVT_SW1_SHORT = 0,   /* SW1 短按: 无效 (不产生 UI 动作) */
+    UI_EVT_SW2_SHORT,       /* SW2 短按: 无效 (不产生 UI 动作) */
     UI_EVT_SW3_SHORT,       /* SW3 短按: LDM 测量开/关往复 */
     UI_EVT_SW4_SHORT,       /* SW4 短按: T7 往复 (首次忽略) */
+    UI_EVT_SW1_LONG,        /* SW1 长按: 进入/确认 修改单位界面 */
+    UI_EVT_SW2_LONG,        /* SW2 长按: 进入/确认 修改档位界面 */
 } ui_event_t;
 
 /* ======================================================================
@@ -107,6 +118,12 @@ bool ui_state_ldm_off(ui_state_t *s);
 
 /* 关闭 T7 十字加号 (若已显示): 状态变化时刷屏 (内含 P000 拉低)。用于无操作超时自动关闭 */
 void ui_state_t7_off(ui_state_t *s);
+
+/* 编辑态周期节拍 (50ms 任务调用): 驱动闪烁 (单位/档位) + 3s 无操作自动确认 */
+void ui_state_edit_tick(ui_state_t *s);
+
+/* 编辑态「有操作」通知 (按键按下时调用): 复位 3s 无操作自动确认计时 */
+void ui_state_edit_activity(ui_state_t *s);
 
 /* 按当前状态刷新整屏 (渲染) */
 void display_refresh(const ui_state_t *s);
