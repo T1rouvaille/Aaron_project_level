@@ -85,8 +85,8 @@ typedef struct
  * ====================================================================== */
 typedef enum
 {
-    UI_EVT_SW1_SHORT = 0,   /* SW1 短按: 无效 (不产生 UI 动作) */
-    UI_EVT_SW2_SHORT,       /* SW2 短按: 无效 (不产生 UI 动作) */
+    UI_EVT_SW1_SHORT = 0,   /* SW1 短按: 单位编辑态下切换单位 (非编辑态无效) */
+    UI_EVT_SW2_SHORT,       /* SW2 短按: 档位编辑态下切换档位 (非编辑态无效) */
     UI_EVT_SW3_SHORT,       /* SW3 短按: LDM 测量开/关往复 */
     UI_EVT_SW4_SHORT,       /* SW4 短按: T7 往复 (首次忽略) */
     UI_EVT_SW1_LONG,        /* SW1 长按: 进入/确认 修改单位界面 */

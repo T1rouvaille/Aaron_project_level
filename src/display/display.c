@@ -586,6 +586,46 @@ static void ui_edit_exit(ui_state_t *s)
     ui_edit_reset_blink();
 }
 
+/* 启动闪烁: 计时清零并将相位置亮 (进入编辑态与切换后均调用) */
+static void ui_edit_blink_on(void)
+{
+    s_edit_ms     = 0U;
+    s_blink_cnt   = 0U;
+    s_blink_phase = true;
+}
+
+/* 进入编辑态: 保持当前状态直接开始闪烁 (不切换, 切换由编辑态内短按完成) */
+static void ui_edit_enter(ui_state_t *s, edit_mode_t mode)
+{
+    s->edit_mode = mode;
+    ui_edit_blink_on();
+}
+
+/* 切换到下一个单位并重启闪烁 (编辑态内短按 SW1) */
+static void ui_edit_switch_unit(ui_state_t *s)
+{
+    s->digital = (digital_t)(((uint8_t)s->digital + 1U) % (uint8_t)DIGIT_NUM);
+    param_set_digital((uint8_t)s->digital);
+    ui_edit_blink_on();
+}
+
+/* 切换到下一档位并重启闪烁 (编辑态内短按 SW2) */
+static void ui_edit_switch_form(ui_state_t *s)
+{
+    if (FORM_IDLE == s->form)
+    {
+        s->form = FORM_A;
+    }
+    else
+    {
+        s->form = (form_t)((uint8_t)FORM_A +
+                  (((uint8_t)s->form - (uint8_t)FORM_A + 1U) %
+                   ((uint8_t)FORM_NUM - 1U)));
+    }
+
+    ui_edit_blink_on();
+}
+
 /* ----------------------------------------------------------------------
  *  状态机: 初始化到开机初始态并刷屏。
  * ---------------------------------------------------------------------- */
@@ -615,34 +655,37 @@ void ui_state_dispatch(ui_state_t *s, ui_event_t ev)
     switch (ev)
     {
         case UI_EVT_SW1_SHORT:
-            /* SW1 短按无效: 不做任何处理 (单位切换改为 SW1 长按) */
+            /* 单位编辑态下短按切换单位 (等待确认期间继续循环), 非编辑态无效 */
+            if (EDIT_UNIT == s->edit_mode)
+            {
+                ui_edit_switch_unit(s);
+            }
             break;
 
         case UI_EVT_SW1_LONG:
-            /* 修改单位界面: 长按切换到下一个单位并闪烁, 编辑态长按确认退出 */
+            /* 修改单位界面: 长按进入单位编辑态闪烁, 编辑态长按确认退出 */
             if (EDIT_UNIT == s->edit_mode)
             {
-                /* 确认: 退出编辑态, 停止闪烁 (单位已在上次进入时切换并记忆) */
+                /* 确认: 退出编辑态, 停止闪烁 (单位已在上次切换时记忆) */
                 ui_edit_exit(s);
             }
             else
             {
-                /* 进入单位编辑态: 切换到下一个单位并立即记忆, 闪烁显示新单位 */
-                s->digital = (digital_t)(((uint8_t)s->digital + 1U) % (uint8_t)DIGIT_NUM);
-                param_set_digital((uint8_t)s->digital);
-                s->edit_mode  = EDIT_UNIT;
-                s_edit_ms     = 0U;
-                s_blink_cnt   = 0U;
-                s_blink_phase = true;
+                /* 进入单位编辑态: 保持当前单位直接闪烁 (切换由短按完成) */
+                ui_edit_enter(s, EDIT_UNIT);
             }
             break;
 
         case UI_EVT_SW2_SHORT:
-            /* SW2 短按无效: 不做任何处理 (档位切换改为 SW2 长按) */
+            /* 档位编辑态下短按切换档位 (等待确认期间继续循环), 非编辑态无效 */
+            if (EDIT_FORM == s->edit_mode)
+            {
+                ui_edit_switch_form(s);
+            }
             break;
 
         case UI_EVT_SW2_LONG:
-            /* 修改档位界面: 长按切换到下一档位并闪烁, 编辑态长按确认退出 */
+            /* 修改档位界面: 长按进入档位编辑态闪烁, 编辑态长按确认退出 */
             if (EDIT_FORM == s->edit_mode)
             {
                 /* 确认: 退出编辑态, 停止闪烁 */
@@ -656,23 +699,8 @@ void ui_state_dispatch(ui_state_t *s, ui_event_t ev)
                     break;
                 }
 
-                /* 切换到下一档位 (IDLE -> A -> B -> C -> A) */
-                if (FORM_IDLE == s->form)
-                {
-                    s->form = FORM_A;
-                }
-                else
-                {
-                    s->form = (form_t)((uint8_t)FORM_A +
-                              (((uint8_t)s->form - (uint8_t)FORM_A + 1U) %
-                               ((uint8_t)FORM_NUM - 1U)));
-                }
-
-                /* 进入档位编辑态: 闪烁档位图标 */
-                s->edit_mode  = EDIT_FORM;
-                s_edit_ms     = 0U;
-                s_blink_cnt   = 0U;
-                s_blink_phase = true;
+                /* 进入档位编辑态: 保持当前档位直接闪烁 (切换由短按完成) */
+                ui_edit_enter(s, EDIT_FORM);
             }
             break;
 
