@@ -6,6 +6,7 @@
  */
 
 #include "lcd/lcd_seg_map.h"
+#include <stdbool.h>
 
 /* ----------------------------------------------------------------------
  *  数字 0~9 的七段码
@@ -182,6 +183,101 @@ void lcd_show_digit_rot(uint8_t pos, uint8_t digit, uint8_t *frame)
     }
 
     /* 再点亮旋转后的数字所需段 */
+    for (i = 0U; i < 7U; i++)
+    {
+        if (0U != (code & (uint8_t)(1U << i)))
+        {
+            frame[pins[i].seg] |= pins[i].bit;
+        }
+    }
+}
+
+/* ----------------------------------------------------------------------
+ *  字符 -> 七段码: 支持数字 0~9 与信息码字母 I、C
+ *  bit0=A, bit1=B, bit2=C, bit3=D, bit4=E, bit5=F, bit6=G
+ * ---------------------------------------------------------------------- */
+static bool lcd_char_code(char ch, uint8_t *code)
+{
+    if ((ch >= '0') && (ch <= '9'))
+    {
+        *code = lcd_digit_code[(uint8_t)(ch - '0')];
+        return true;
+    }
+
+    switch (ch)
+    {
+        case 'I':
+        case 'i': *code = 0x06U; return true;   /* I: 右竖 B+C */
+        case 'C':
+        case 'c': *code = 0x39U; return true;   /* C: A+D+E+F */
+        default:  return false;
+    }
+}
+
+/* ----------------------------------------------------------------------
+ *  在位置 pos(1~12) 显示字符 ch (数字 0~9 或字母 I/C)
+ * ---------------------------------------------------------------------- */
+void lcd_show_char(uint8_t pos, char ch, uint8_t *frame)
+{
+    const lcd_seg_pin_t *pins;
+    uint8_t code;
+    uint8_t i;
+
+    if ((pos < 1U) || (pos > 12U))
+    {
+        return; /* 越界忽略 */
+    }
+    if (!lcd_char_code(ch, &code))
+    {
+        return; /* 不支持的字符忽略 */
+    }
+
+    pins = &lcd_digit_pins[pos - 1U][0];
+
+    /* 先清除该位置的 7 段, 避免残留 */
+    for (i = 0U; i < 7U; i++)
+    {
+        frame[pins[i].seg] &= (uint8_t)~pins[i].bit;
+    }
+
+    /* 再点亮字符所需的段 */
+    for (i = 0U; i < 7U; i++)
+    {
+        if (0U != (code & (uint8_t)(1U << i)))
+        {
+            frame[pins[i].seg] |= pins[i].bit;
+        }
+    }
+}
+
+/* ----------------------------------------------------------------------
+ *  在位置 pos(1~12) 以 180° 倒置显示字符 ch (数字 0~9 或字母 I/C)
+ * ---------------------------------------------------------------------- */
+void lcd_show_char_rot(uint8_t pos, char ch, uint8_t *frame)
+{
+    const lcd_seg_pin_t *pins;
+    uint8_t code;
+    uint8_t i;
+
+    if ((pos < 1U) || (pos > 12U))
+    {
+        return; /* 越界忽略 */
+    }
+    if (!lcd_char_code(ch, &code))
+    {
+        return; /* 不支持的字符忽略 */
+    }
+
+    pins = &lcd_digit_pins[pos - 1U][0];
+    code = lcd_digit_rotate_code(code);
+
+    /* 先清除该位置的 7 段, 避免残留 */
+    for (i = 0U; i < 7U; i++)
+    {
+        frame[pins[i].seg] &= (uint8_t)~pins[i].bit;
+    }
+
+    /* 再点亮旋转后的字符所需段 */
     for (i = 0U; i < 7U; i++)
     {
         if (0U != (code & (uint8_t)(1U << i)))

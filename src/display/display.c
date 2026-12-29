@@ -139,6 +139,29 @@ static void lcd_show_mid_int(uint8_t *frame, uint32_t val, bool forward)
 }
 
 /* ----------------------------------------------------------------------
+ *  LDM 工厂模式指示: 中排 5/6/7/8 显示 "IC00"。
+ *    正向: pos5=I, pos6=C, pos7=0, pos8=0 (正立)
+ *    反向: pos5=0, pos6=0, pos7=C, pos8=I (倒置, 倒过来读仍是 IC00)
+ * ---------------------------------------------------------------------- */
+static void lcd_show_factory_code(uint8_t *frame, bool forward)
+{
+    if (forward)
+    {
+        lcd_show_char(5U, 'I', frame);
+        lcd_show_char(6U, 'C', frame);
+        lcd_show_char(7U, '0', frame);
+        lcd_show_char(8U, '0', frame);
+    }
+    else
+    {
+        lcd_show_char_rot(5U, '0', frame);
+        lcd_show_char_rot(6U, '0', frame);
+        lcd_show_char_rot(7U, 'C', frame);
+        lcd_show_char_rot(8U, 'I', frame);
+    }
+}
+
+/* ----------------------------------------------------------------------
  *  下排显示小数数字 (最多 3 位):
  *    正向: 下排 pos10/11/12, 小数点 T23, 数字紧跟小数点左起。
  *    反向: 上排 1/2/3/4 倒置, 小数点 T36, 数字右对齐到 pos1。
@@ -640,6 +663,7 @@ void ui_state_init(ui_state_t *s)
     s->sw4_first     = true;
     s->ldm_on        = false;
     s->ldm_ever_on   = false;
+    s->ldm_factory   = false;
     s->edit_mode     = EDIT_NONE;
 
     ui_edit_reset_blink();
@@ -777,6 +801,17 @@ bool ui_state_ldm_off(ui_state_t *s)
 }
 
 /* ----------------------------------------------------------------------
+ *  状态机: LDM 工厂模式通知 (收到 AT+FACTORY)。
+ *  置工厂模式标志 (中排显示 IC00) 并关闭 LDM 开态 (实际未打开激光)。
+ * ---------------------------------------------------------------------- */
+void ui_state_set_factory(ui_state_t *s)
+{
+    s->ldm_factory = true;
+    s->ldm_on      = false;
+    display_refresh(s);
+}
+
+/* ----------------------------------------------------------------------
  *  状态机: 关闭 T7 十字加号 (若已显示)。用于无操作超时自动关闭。
  *  display_refresh 内含 lcd_t7_ctrl(false), 即 P000 拉低关 laser。
  * ---------------------------------------------------------------------- */
@@ -813,6 +848,9 @@ void ui_state_set_value(ui_state_t *s, uint32_t value_mm)
     {
         return;
     }
+
+    /* LDM 真正打开并发来距离: 清除工厂模式指示 (IC00) */
+    s->ldm_factory = false;
 
     s->value_ft = mm_to_ft_milli(value_mm);
 
@@ -893,9 +931,14 @@ void display_refresh(const ui_state_t *s)
         }
     }
 
+    /* LDM 工厂模式指示 (未校准): 中排显示 IC00 */
+    if (s->ldm_factory)
+    {
+        lcd_show_factory_code(frame, forward);
+    }
     /* 数字 7 态换算显示: 仅非 IDLE 形态显示;
      * EDIT_UNIT 编辑态下数字+单位闪烁 (灭相隐藏数字与单位图标)。 */
-    if (FORM_IDLE != s->form)
+    else if (FORM_IDLE != s->form)
     {
         bool show_digits = !((EDIT_UNIT == s->edit_mode) && !s_blink_phase);
 

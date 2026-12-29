@@ -14,6 +14,11 @@
 void Debug_UART9_Init(void);
 void debug_uart9_callback(uart_callback_args_t *p_args);
 
+/* 关闭串口并释放引脚 (TXD/RXD 改回输入高阻, 让出 UART 总线给外部设备) */
+void uart9_disable(void);
+/* 恢复串口 (引脚改回外设模式并重新打开) */
+void uart9_enable(void);
+
 /* 阻塞发送字符串 */
 void uart9_send_blocking(const char *msg);
 /* 阻塞发送指定长度字节 */

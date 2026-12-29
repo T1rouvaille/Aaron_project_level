@@ -362,6 +362,19 @@ void lcd_show_digit(uint8_t pos, uint8_t digit, uint8_t *frame);
  */
 void lcd_show_digit_rot(uint8_t pos, uint8_t digit, uint8_t *frame);
 
+/*
+ * 在数字位置 pos(1~12) 显示字符 ch。
+ * 支持 '0'~'9' 与字母 'I'/'C' (用于信息码如 IC00)。
+ * 只修改 frame 缓冲 (不刷屏), 越界或不支持的字符直接忽略。
+ */
+void lcd_show_char(uint8_t pos, char ch, uint8_t *frame);
+
+/*
+ * 在数字位置 pos(1~12) 以 180° 倒置显示字符 ch。
+ * 支持 '0'~'9' 与字母 'I'/'C'。
+ */
+void lcd_show_char_rot(uint8_t pos, char ch, uint8_t *frame);
+
 /* ======================================================================
  *  图标显示
  * ====================================================================== */

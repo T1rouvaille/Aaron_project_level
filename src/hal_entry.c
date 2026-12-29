@@ -152,6 +152,13 @@ static void app_process_keys(ui_state_t *ui)
 
         uart9_get_line(line, sizeof(line));
         command_process_line(line, ui);
+
+        /* 收到 AT+FACTORY: LDM 工厂模式(未校准), 首次开机实际未打开激光。
+         * 校正 ldm_on 为关, 并在 LCD 中排显示 IC00 指示。 */
+        if (command_consume_factory_notify())
+        {
+            ui_state_set_factory(ui);
+        }
     }
 
     /* 按键事件: 映射为 UI 事件并分派给状态机 */
@@ -309,6 +316,64 @@ static void app_process_100ms(ui_state_t *ui)
 }
 
 /* ----------------------------------------------------------------------
+ *  P010 控制串口开关 (10ms 周期): 持续检测 + 防抖, 稳定电平变化时切换串口。
+ *  与 key_scan 同法消抖: 电平与稳定态不同才累计, 连续 N 次一致才确认。
+ *  初始电平在首次防抖确认后也应用一次。
+ *  极性由 config.h 的 P010_UART_OFF_LEVEL 决定 (默认低电平关串口, 可调换)。
+ * ---------------------------------------------------------------------- */
+static void p010_uart_apply(bool high)
+{
+    bsp_io_level_t level = high ? BSP_IO_LEVEL_HIGH : BSP_IO_LEVEL_LOW;
+
+    if (level == P010_UART_OFF_LEVEL)
+    {
+        uart9_disable();   /* 关串口 + 释放引脚 */
+    }
+    else
+    {
+        uart9_enable();    /* 恢复串口 */
+    }
+}
+
+static void app_process_p010(void)
+{
+    static bool    s_stable = false;   /* 防抖后的稳定电平 (true=高) */
+    static bool    s_valid  = false;   /* 是否已有有效稳定电平 */
+    static uint8_t s_cnt    = 0U;
+
+    bsp_io_level_t level = BSP_IO_LEVEL_LOW;
+    bool           raw;
+
+    R_IOPORT_PinRead(&g_ioport_ctrl, P010_PIN, &level);
+    raw = (BSP_IO_LEVEL_HIGH == level);
+
+    if (raw != s_stable)
+    {
+        /* 电平与稳定态不同: 累计防抖计数 */
+        s_cnt++;
+        if (s_cnt >= P010_DEBOUNCE_CNT)
+        {
+            s_stable = raw;
+            s_cnt    = 0U;
+            s_valid  = true;
+
+            p010_uart_apply(raw);
+        }
+    }
+    else
+    {
+        s_cnt = 0U;
+
+        /* 初始电平与默认稳定态一致 (未经过变化分支): 首次应用一次 */
+        if (!s_valid)
+        {
+            s_valid = true;
+            p010_uart_apply(raw);
+        }
+    }
+}
+
+/* ----------------------------------------------------------------------
  *  无操作分级自动关闭 (1s 节拍调用):
  *    无操作 30min 关 LDM, 2h 关 laser (只按键算操作, 计时由 power 模块维护)。
  * ---------------------------------------------------------------------- */
@@ -365,6 +430,7 @@ static void app_run(ui_state_t *ui)
             gpt_flag_clear(TASK_FLAG_10MS);
             power_key_out_poll();
             app_process_keys(ui);
+            app_process_p010();
         }
 
         /* 20ms 任务 */
@@ -402,6 +468,10 @@ static void app_run(ui_state_t *ui)
         {
             gpt_flag_clear(TASK_FLAG_1000MS);
         }
+
+        /* 空闲睡眠: 各周期任务处理完后进入 WFI, 由 GPT9 1ms / AGT1 1s 中断唤醒,
+         * 降低 MCU 平均电流 (sleep 模式下外设/时钟仍运行, 不影响按键与显示)。 */
+        __WFI();
     }
 }
 

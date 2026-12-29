@@ -77,6 +77,7 @@ typedef struct
     bool        sw4_first;   /* SW4 首次按下忽略标志 */
     bool        ldm_on;      /* LDM 测量开关 (SW3 短按往复) */
     bool        ldm_ever_on; /* LDM 是否曾经开启过 (控制 SW2 有效性) */
+    bool        ldm_factory; /* LDM 工厂模式指示 (收到 AT+FACTORY, 中排显示 IC00) */
     edit_mode_t edit_mode;   /* 编辑态类型 (EDIT_NONE/UNIT/FORM) */
 } ui_state_t;
 
@@ -115,6 +116,9 @@ void ui_state_set_battery(ui_state_t *s, uint8_t level);
 /* 关闭 LDM 测量 (若已开): 状态变化时刷屏并返回 true, 未开返回 false。
  * 用于无操作超时自动关闭; 返回 true 时调用方需补发 P002 脉冲通知外部 MCU。 */
 bool ui_state_ldm_off(ui_state_t *s);
+
+/* LDM 工厂模式通知 (收到 AT+FACTORY): 置工厂标志 (中排显示 IC00) 并关闭 LDM 开态 */
+void ui_state_set_factory(ui_state_t *s);
 
 /* 关闭 T7 十字加号 (若已显示): 状态变化时刷屏 (内含 P000 拉低)。用于无操作超时自动关闭 */
 void ui_state_t7_off(ui_state_t *s);

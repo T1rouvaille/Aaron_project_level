@@ -5,6 +5,7 @@
  */
 
 #include "hal_data.h"
+#include "config.h"
 #include "stdio.h"
 #include <stdbool.h>
 #include "debug_uart/bsp_debug_uart.h"
@@ -17,6 +18,7 @@ static volatile uint8_t s_rx_ring[RX_RING_SIZE];     /* 接收环形缓冲 (中�
 static volatile uint8_t s_rx_head = 0U;              /* 环形缓冲写指针 (中断推进) */
 static volatile uint8_t s_rx_tail = 0U;              /* 环形缓冲读指针 (主循环推进) */
 static volatile bool    uart_send_complete_flag = true;
+static volatile bool    s_uart_enabled = false;      /* 串口当前是否使能 (关闭时静默丢弃发送) */
 
 /* 串口初始化 */
 void Debug_UART9_Init(void)
@@ -25,6 +27,60 @@ void Debug_UART9_Init(void)
     assert(FSP_SUCCESS == err);
     err = R_SCI_UART_Read(&g_uart9_ctrl, (uint8_t *)&s_rx_char, 1U);
     assert(FSP_SUCCESS == err);
+
+    s_uart_enabled = true;
+}
+
+/* ----------------------------------------------------------------------
+ *  关闭串口并让出 TX/RX 引脚 (改为输入高阻, Hanger 不再驱动串口线,
+ *  使串口模块能直接与 LDM 通信)。
+ *  幂等: 已关闭时直接返回。关闭后清空接收环形缓冲, 避免恢复后残留旧数据。
+ * ---------------------------------------------------------------------- */
+void uart9_disable(void)
+{
+    if (!s_uart_enabled)
+    {
+        return;   /* 已关闭 */
+    }
+
+    /* 关闭 SCI1 模块 (停收发、断中断、下电) */
+    R_SCI_UART_Close(&g_uart9_ctrl);
+
+    /* 释放 TXD/RXD 为输入高阻, 让出总线给串口模块 */
+    R_IOPORT_PinCfg(&g_ioport_ctrl, UART_TXD_PIN, IOPORT_CFG_PORT_DIRECTION_INPUT);
+    R_IOPORT_PinCfg(&g_ioport_ctrl, UART_RXD_PIN, IOPORT_CFG_PORT_DIRECTION_INPUT);
+
+    /* 清空接收缓冲 */
+    s_rx_head = 0U;
+    s_rx_tail = 0U;
+
+    s_uart_enabled = false;
+}
+
+/* ----------------------------------------------------------------------
+ *  恢复串口 (TX/RX 引脚改回 SCI1 外设模式并重新打开 + 重新武装接收)。
+ *  幂等: 已使能时直接返回。
+ * ---------------------------------------------------------------------- */
+void uart9_enable(void)
+{
+    fsp_err_t err;
+
+    if (s_uart_enabled)
+    {
+        return;   /* 已使能 */
+    }
+
+    /* 恢复 TXD/RXD 为 SCI1 外设模式 */
+    R_IOPORT_PinCfg(&g_ioport_ctrl, UART_TXD_PIN, (IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_SCI1_3_5_7_9));
+    R_IOPORT_PinCfg(&g_ioport_ctrl, UART_RXD_PIN, (IOPORT_CFG_PERIPHERAL_PIN | IOPORT_PERIPHERAL_SCI1_3_5_7_9));
+
+    /* 重新打开串口并武装接收 */
+    err = R_SCI_UART_Open(&g_uart9_ctrl, &g_uart9_cfg);
+    assert(FSP_SUCCESS == err);
+    err = R_SCI_UART_Read(&g_uart9_ctrl, (uint8_t *)&s_rx_char, 1U);
+    assert(FSP_SUCCESS == err);
+
+    s_uart_enabled = true;
 }
 
 /* ----------------------------------------------------------------------
@@ -88,6 +144,11 @@ void uart9_send_blocking(const char *msg)
 /* 阻塞发送指定长度字节 */
 void Debug_UART9_SendBlocking(const uint8_t *data, uint32_t length)
 {
+    if (!s_uart_enabled)
+    {
+        return;   /* 串口已关闭 (总线让出中), 静默丢弃 */
+    }
+
     if ((NULL == data) || (0U == length))
     {
         return;

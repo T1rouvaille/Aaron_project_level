@@ -120,6 +120,27 @@ static void cmd_key_long5(const char *arg)
     power_key_out_start(KEY_OUT_LONG5_MS);
 }
 
+/* 收到 AT+FACTORY 通知标志: LDM 处于工厂模式 (未校准), 首次开机激光未打开 */
+static bool s_factory_notified = false;
+
+/* 工厂模式通知 (来自 LDM 首次开机): 记录工厂模式标志, 保持待机 (不改 LCD) */
+static void cmd_factory(const char *arg)
+{
+    (void)arg;
+
+    s_factory_notified = true;              /* 记录: LDM 工厂模式(未校准), 实际未打开激光 */
+    uart9_send_blocking("[CMD ] factory mode\r\n");
+}
+
+/* 查询并清除「收到 AT+FACTORY」通知标志, 供 hal_entry 校正 LDM 开态 */
+bool command_consume_factory_notify(void)
+{
+    bool notified = s_factory_notified;
+
+    s_factory_notified = false;
+    return notified;
+}
+
 static void cmd_help(const char *arg);
 
 /* ----------------------------------------------------------------------
@@ -134,6 +155,7 @@ static const command_entry_t s_commands[] =
     { "AT+KEY_SHORT",       cmd_key_short,       "simulate ext key short press" },
     { "AT+KEY_LONG3",       cmd_key_long3,       "simulate ext key long press 3s" },
     { "AT+KEY_LONG5",       cmd_key_long5,       "simulate ext key long press 5s" },
+    { "AT+FACTORY",        cmd_factory,         "notify factory mode (from LDM)" },
     { "AT+HELP",            cmd_help,            "list all commands"          },
 };
 
