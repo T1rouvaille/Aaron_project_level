@@ -117,6 +117,10 @@ void ui_state_set_battery(ui_state_t *s, uint8_t level);
  * 用于无操作超时自动关闭; 返回 true 时调用方需补发 P002 脉冲通知外部 MCU。 */
 bool ui_state_ldm_off(ui_state_t *s);
 
+/* LDM 关机确认后复位测距显示 (清 距离数字/单位图标/基准值), 恢复无测距开机态。
+ * 单位偏好 (digital) 保留, 重新上电沿用。 */
+void ui_state_ldm_shutdown_reset(ui_state_t *s);
+
 /* LDM 工厂模式通知 (收到 AT+FACTORY): 置工厂标志 (中排显示 IC00) 并关闭 LDM 开态 */
 void ui_state_set_factory(ui_state_t *s);
 

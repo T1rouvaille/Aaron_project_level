@@ -215,3 +215,63 @@ void uart9_get_line(char *out, uint8_t max)
 
     out[n] = '\0';
 }
+
+/* ----------------------------------------------------------------------
+ *  环形缓冲中是否包含指定子串 (字节级匹配, 不消费数据)。
+ *  用于匹配无换行结尾的回应 (如 LDM 关机确认 "Power off...")。
+ * ---------------------------------------------------------------------- */
+bool uart9_buffer_has(const char *needle)
+{
+    uint8_t nlen;
+    uint8_t i;
+
+    if (NULL == needle)
+    {
+        return false;
+    }
+
+    nlen = (uint8_t)strlen(needle);
+    if (0U == nlen)
+    {
+        return false;
+    }
+
+    i = s_rx_tail;
+    while (i != s_rx_head)
+    {
+        uint8_t j     = i;
+        uint8_t k     = 0U;
+        bool    match = true;
+
+        while (k < nlen)
+        {
+            if (j == s_rx_head)              /* 剩余不足 needle 长度 */
+            {
+                match = false;
+                break;
+            }
+            if (s_rx_ring[j] != (uint8_t)needle[k])
+            {
+                match = false;
+                break;
+            }
+            j = (uint8_t)((j + 1U) % RX_RING_SIZE);
+            k++;
+        }
+
+        if (match)
+        {
+            return true;
+        }
+        i = (uint8_t)((i + 1U) % RX_RING_SIZE);
+    }
+
+    return false;
+}
+
+/* 清空接收环形缓冲 */
+void uart9_buffer_clear(void)
+{
+    s_rx_head = 0U;
+    s_rx_tail = 0U;
+}

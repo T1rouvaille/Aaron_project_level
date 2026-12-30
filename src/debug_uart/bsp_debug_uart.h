@@ -28,4 +28,10 @@ void Debug_UART9_SendBlocking(const uint8_t *data, uint32_t length);
 bool uart9_line_ready(void);
 void uart9_get_line(char *out, uint8_t max);
 
+/* 环形缓冲中是否包含指定子串 (字节级匹配, 不消费数据)。
+ * 用于匹配无换行结尾的回应 (如 LDM 关机确认 "Power off...")。 */
+bool uart9_buffer_has(const char *needle);
+/* 清空接收环形缓冲 */
+void uart9_buffer_clear(void);
+
 #endif /* DEBUG_UART_BSP_DEBUG_UART_H_ */

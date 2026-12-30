@@ -136,14 +136,121 @@ static void app_init(ui_state_t *ui)
     }
 }
 
+/* ======================================================================
+ *  隐藏组合键: SW2 快速连按 5 次 -> 发送 "sys off" 令 LDM 关机。
+ *  SW2 短按在非编辑态本就无功能 (仅编辑态切档位), 故连按不冲突;
+ *  仅在非编辑态计数, 避免误触发。
+ *  次数/间隔由 config.h 的 COMBO_* 宏统一控制。
+ * ====================================================================== */
+static bool     s_tap_down     = false;   /* SW2 当前是否按下 */
+static uint16_t s_tap_down_cnt = 0U;      /* 单次按下持续计数 (10ms) */
+static uint8_t  s_tap_cnt      = 0U;      /* 累计连击次数 */
+static uint16_t s_tap_idle     = 0U;      /* 距上次点击空闲计数 (10ms) */
+
+/* LDM 关机确认状态机 */
+typedef enum
+{
+    LDM_OFF_IDLE = 0,      /* 空闲 */
+    LDM_OFF_SENT,          /* 已发 sys off, 等待 "Power off" 回应 */
+    LDM_OFF_CONFIRMED,     /* 已确认关机: 抑制在线判定 (忽略残存距离帧), 直到 SW3 重新开机 */
+} ldm_off_state_t;
+
+static ldm_off_state_t s_ldm_off_state = LDM_OFF_IDLE;
+static uint16_t        s_ldm_off_wait   = 0U;   /* 等待 "Power off" 回应的超时计数 (10ms) */
+
+/* LDM 在线状态: 收到 LDM 串口数据 (距离/AT+FACTORY) 置 true */
+static bool s_ldm_online = false;
+
+/* LDM 在线状态变化时打印 (便于调试观察) */
+static void ldm_set_online(bool online)
+{
+    if (online != s_ldm_online)
+    {
+        s_ldm_online = online;
+        uart9_send_blocking(online ? "[LDM ] online\r\n" : "[LDM ] offline\r\n");
+    }
+}
+
 /* ----------------------------------------------------------------------
- *  按键事件处理 (10ms 周期): 扫描 + 串口指令 + 按键分派
+ *  组合检测 (10ms 周期, key_scan 之后调用):
+ *    - SW2 按下 -> 释放为一次点击 (短按);
+ *    - 连续 COMBO_TAP_COUNT 次且相邻间隔 < COMBO_TAP_GAP_MS -> 触发关机。
+ *    - 仅非编辑态计数; SW2 短按非编辑态本就无功能, 无需抑制单键分派。
+ * ---------------------------------------------------------------------- */
+static bool combo_process(const ui_state_t *ui)
+{
+    bool pressed = key_is_pressed(KEY_ID_SW2);
+    bool fire    = false;
+
+    if (pressed)
+    {
+        if (!s_tap_down)
+        {
+            s_tap_down     = true;
+            s_tap_down_cnt = 0U;
+        }
+        s_tap_down_cnt++;
+    }
+    else
+    {
+        if (s_tap_down)
+        {
+            /* 释放沿 */
+            s_tap_down = false;
+
+            if ((s_tap_down_cnt >= COMBO_MIN_DOWN_CNT) &&
+                (s_tap_down_cnt < KEY_LONG_PRESS_CNT))
+            {
+                /* 一次有效点击 (仅非编辑态计数) */
+                if (EDIT_NONE == ui->edit_mode)
+                {
+                    s_tap_cnt++;
+                    s_tap_idle = 0U;
+                    if (s_tap_cnt >= COMBO_TAP_COUNT)
+                    {
+                        fire       = true;
+                        s_tap_cnt  = 0U;
+                        s_tap_idle = 0U;
+                    }
+                }
+            }
+            else
+            {
+                /* 长按或过短抖动: 重置 */
+                s_tap_cnt  = 0U;
+                s_tap_idle = 0U;
+            }
+        }
+        else
+        {
+            /* 未按下 (非组合): 处理连击间隔超时 */
+            if (s_tap_cnt > 0U)
+            {
+                s_tap_idle++;
+                if (s_tap_idle >= (COMBO_TAP_GAP_MS / 10U))
+                {
+                    s_tap_cnt  = 0U;
+                    s_tap_idle = 0U;
+                }
+            }
+        }
+    }
+
+    return fire;
+}
+
+/* ----------------------------------------------------------------------
+ *  按键事件处理 (10ms 周期): 扫描 + 组合检测 + 串口指令 + 按键分派
  * ---------------------------------------------------------------------- */
 static void app_process_keys(ui_state_t *ui)
 {
     uint8_t i;
+    bool   combo_fire;
 
     key_scan();
+
+    /* 组合键检测 (先于单键分派) */
+    combo_fire = combo_process(ui);
 
     /* 串口接收: 统一指令分发 (指令或米值) */
     if (uart9_line_ready())
@@ -152,6 +259,12 @@ static void app_process_keys(ui_state_t *ui)
 
         uart9_get_line(line, sizeof(line));
         command_process_line(line, ui);
+
+        /* 关机流程期间 (等待确认 / 已确认) 不把 LDM 的回显或最后一帧距离当作在线 */
+        if ((LDM_OFF_SENT != s_ldm_off_state) && (LDM_OFF_CONFIRMED != s_ldm_off_state))
+        {
+            ldm_set_online(true);
+        }
 
         /* 收到 AT+FACTORY: LDM 工厂模式(未校准), 首次开机实际未打开激光。
          * 校正 ldm_on 为关, 并在 LCD 中排显示 IC00 指示。 */
@@ -185,6 +298,7 @@ static void app_process_keys(ui_state_t *ui)
                 case KEY_ID_SW3:
                     ui_state_dispatch(ui, UI_EVT_SW3_SHORT);
                     power_key_out_start(KEY_OUT_SHORT_MS);
+                    s_ldm_off_state = LDM_OFF_IDLE;   /* SW3 重新开机: 退出关机抑制, 恢复在线判定 */
                     break;
                 case KEY_ID_SW4: ui_state_dispatch(ui, UI_EVT_SW4_SHORT); break;
                 default: break;
@@ -213,6 +327,37 @@ static void app_process_keys(ui_state_t *ui)
                 param_log_shutdown(SHUTDOWN_MANUAL);
                 shutdown_print_raw();
                 power_off();
+            }
+        }
+    }
+
+    /* 组合键触发: 发送 "sys off", 进入等待确认状态 (Hanger 保持待机) */
+    if (combo_fire)
+    {
+        uart9_send_blocking("sys off\r\n");
+        s_ldm_off_state = LDM_OFF_SENT;
+        s_ldm_off_wait  = 0U;
+    }
+
+    /* 关机确认: 收到 LDM 回 "Power off" 才清屏 (距离/单位/数字/基准)。
+     * 确认后进入 CONFIRMED: LDM 会在同一轮主循环里再发最后一帧距离
+     * (Test_Process 先回 "Power off", 随后 Continuous_measurement 发距离, 最后才
+     *  ShutDown 断电), 故需抑制这期间的在线判定; 由 SW3 重新开机退出抑制。 */
+    if (LDM_OFF_SENT == s_ldm_off_state)
+    {
+        if (uart9_buffer_has("Power off"))
+        {
+            uart9_buffer_clear();
+            s_ldm_off_state = LDM_OFF_CONFIRMED;
+            ui_state_ldm_shutdown_reset(ui);
+            ldm_set_online(false);
+        }
+        else
+        {
+            s_ldm_off_wait++;
+            if (s_ldm_off_wait >= (LDM_OFF_TIMEOUT_MS / 10U))
+            {
+                s_ldm_off_state = LDM_OFF_IDLE;   /* 超时未回应: 放弃, 不清屏 */
             }
         }
     }
